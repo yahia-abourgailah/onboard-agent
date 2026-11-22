@@ -3,12 +3,11 @@ from pathlib import Path
 
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_core.documents import Document
-from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_qdrant import QdrantVectorStore
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from qdrant_client import QdrantClient
 
-from config import Settings
+from config import get_settings
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 CHUNK_SIZE = 1000
@@ -52,21 +51,26 @@ def chunk_documents(
 
 @lru_cache(maxsize=1)
 def get_vector_store(
-    collection_name: str = "onboarding_kb",
+    collection_name: str | None = None,
     data_dir: Path = DATA_DIR,
     qdrant_url: str | None = None,
 ) -> QdrantVectorStore:
     # Config-via-env (see config.py): default to the configured Qdrant URL rather
     # than hardcoding localhost, so each environment points at its own instance.
-    qdrant_url = qdrant_url or Settings().QDRANT_URL
+    # Imported here, not at module scope: langchain_huggingface drags in
+    # sentence-transformers and torch, so a top-level import made every
+    # consumer of this package — including the test suite — pay for it.
+    from langchain_huggingface import HuggingFaceEmbeddings
+
+    settings = get_settings()
+    qdrant_url = qdrant_url or settings.QDRANT_URL
     # Connect to Qdrant and reuse an existing collection if present so we don't
     # re-ingest on every process reload / file save.
+    collection_name = collection_name or settings.VECTOR_COLLECTION_NAME
     client = QdrantClient(url=qdrant_url)
     collection_exists = client.collection_exists(collection_name)
 
-    embeddings = HuggingFaceEmbeddings(
-        model_name="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
-    )
+    embeddings = HuggingFaceEmbeddings(model_name=settings.EMBEDDING_MODEL)
 
     if collection_exists:
         # Return a store connected to the existing collection without re-uploading

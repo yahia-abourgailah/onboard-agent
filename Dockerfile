@@ -58,24 +58,31 @@ COPY data/ /app/data/
 
 RUN useradd --create-home --uid 10001 appuser
 
-# init_db() writes its SQLite file to a RELATIVE path, i.e. into the working
-# directory. Keep the code tree at /app root-owned and read-only, and run from
-# a separate writable directory instead, so the app can create that file
-# without any of its own source being writable at runtime.
-# PYTHONPATH is what lets `main:app` still resolve from a different CWD.
+# All persistent state is in Postgres now, so the app writes nothing to disk
+# and the whole code tree can stay root-owned and unwritable by the runtime
+# user. (This previously ran from a separate writable directory because the
+# reference data lived in a SQLite file created relative to the CWD.)
+# PYTHONPATH lets `main:app` and the `src/` modules resolve from /app.
 ENV PYTHONPATH=/app
-RUN mkdir -p /var/lib/onboard-agent && chown appuser:appuser /var/lib/onboard-agent
-WORKDIR /var/lib/onboard-agent
+WORKDIR /app
 
 USER appuser
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
+# start-period covers embedding-model load, graph compilation and the
+# Alembic upgrade that all run before the app serves its first request.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
     CMD curl -fsS http://localhost:8000/health || exit 1
 
 # Single worker on purpose. The rate limiter keeps its counters in process
 # memory, so N workers would allow N times the configured limit. Conversation
 # state is in Postgres and is safe across workers; the limiter is not. Raise
 # this only once the limiter uses shared state.
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+#
+# Startup runs `alembic upgrade head` (see main.lifespan -> ensure_schema), and
+# a second worker would race it. One more reason this stays at 1.
+#
+# --proxy-headers so client IPs and scheme survive a reverse proxy in front.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", \
+     "--workers", "1", "--proxy-headers"]

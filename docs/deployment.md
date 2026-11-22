@@ -134,9 +134,13 @@ docker compose -f docker-compose.prod.yml up -d
 ```
 
 **First startup is slow — 1 to 3 minutes.** Before serving traffic the app
-seeds the directory database, creates the checkpointer tables, and — if the
-Qdrant collection does not exist yet — loads every PDF in `data/`, chunks it,
-and embeds it. Subsequent restarts reuse the collection and take seconds.
+runs `alembic upgrade head` (which creates the directory tables and seeds
+them), creates the checkpointer tables, and — if the Qdrant collection does not
+exist yet — loads every PDF in `data/`, chunks it, and embeds it. Subsequent
+restarts reuse the collection and take seconds.
+
+Migrations run in-process at startup, which is another reason the API stays on
+a single worker: a second worker would race the upgrade.
 
 Watch it come up:
 
@@ -248,6 +252,8 @@ docker compose -f docker-compose.prod.yml exec api python -c \
 | Browser: CORS error | Origin not allow-listed | Add it to `CORS_ALLOW_ORIGINS`, recreate |
 | Map images 404 in browser | `PUBLIC_API_BASE_URL` not browser-reachable | Set it to the server's real address |
 | `429` responses | Rate limit (20 req/min per token+session) | Raise `RATE_LIMIT_MAX_REQUESTS` |
+| Startup fails with an Alembic error | Migration could not apply | `logs api` for the failing revision; the container exits rather than serving a half-migrated schema |
+| `API_TOKEN must be set in production` at startup | Production config invariant | Set `API_TOKEN`; the app refuses to boot without it rather than 500ing per request |
 | Agent says it has no directions for Sales | Expected — see below | — |
 
 ---
@@ -263,12 +269,13 @@ presentation so nothing is a surprise on the day.
 - **One shared API token, no per-user identity.** Anyone with the token can
   use the API, and `thread_id` is a client-supplied cookie — nothing binds a
   conversation to a person. Do not use this with real personal data.
-- **Cookies are not marked `Secure`/`SameSite`.** If you put this behind HTTPS,
-  session cookies still work but aren't hardened. Fix before external exposure.
 - **`/health` does not check dependencies.** It returns `ok` if the process is
   alive. In practice startup is eager — the app fails to boot at all if
   Postgres or Qdrant is down — so a running container does imply working
   dependencies. It would not catch a dependency dying *later*.
+- **Rate-limit state is per process and in memory.** It is bounded and swept,
+  so it will not grow without limit, but it resets on restart and does not
+  survive a scale-out.
 - **The floor map covers the first floor only.** No entries for Sales,
   Marketing, Sales Operations or Business Relations, so the agent will say it
   has no directions for those. Sales spans floors two to six, so this is likely

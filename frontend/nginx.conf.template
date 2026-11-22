@@ -1,0 +1,81 @@
+# Serves the built SPA and proxies the API from the same origin.
+#
+# Two things this buys, both of which are the reason the browser does NOT talk
+# to the API directly:
+#
+#   1. The bearer token never reaches the browser. It is injected here, from
+#      the container's environment. API_TOKEN is a single SHARED credential —
+#      anything shipped to a browser is readable in devtools, so a client-side
+#      token would hand every visitor full API access.
+#   2. No CORS. Same origin means the httpOnly session/thread cookies are sent
+#      without `allow_credentials` gymnastics, and conversation memory cannot
+#      silently break from a misconfigured origin list.
+#
+# ${API_TOKEN} and ${API_UPSTREAM} are substituted by the nginx image's
+# envsubst entrypoint at container start (see Dockerfile).
+
+server {
+    listen       8080;
+    server_name  _;
+
+    root  /usr/share/nginx/html;
+    index index.html;
+
+    # The token must never be echoed back to a client through this proxy.
+    proxy_hide_header Authorization;
+
+    gzip              on;
+    gzip_types        text/plain text/css application/javascript application/json image/svg+xml;
+    gzip_min_length   1024;
+
+    add_header X-Content-Type-Options nosniff        always;
+    add_header X-Frame-Options        DENY           always;
+    add_header Referrer-Policy        same-origin    always;
+
+    # Hashed assets are immutable; index.html must never be cached or a deploy
+    # leaves browsers running the previous bundle against the new API.
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+
+    location = /index.html {
+        add_header Cache-Control "no-store";
+    }
+
+    # Streaming: buffering here would collect the whole SSE response and flush
+    # it at the end, so the reply would arrive in one lump and streaming would
+    # appear broken in production while working in dev.
+    location /api/chat/stream {
+        proxy_pass              ${API_UPSTREAM}/chat/stream;
+        proxy_http_version      1.1;
+        proxy_set_header        Authorization "Bearer ${API_TOKEN}";
+        proxy_set_header        Host $host;
+        proxy_set_header        X-Real-IP $remote_addr;
+        proxy_set_header        X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header        X-Forwarded-Proto $scheme;
+        proxy_set_header        Connection "";
+        proxy_buffering         off;
+        proxy_cache             off;
+        chunked_transfer_encoding on;
+        # A long completion must not be cut off mid-answer.
+        proxy_read_timeout      300s;
+        proxy_send_timeout      300s;
+    }
+
+    location /api/ {
+        proxy_pass              ${API_UPSTREAM}/;
+        proxy_http_version      1.1;
+        proxy_set_header        Authorization "Bearer ${API_TOKEN}";
+        proxy_set_header        Host $host;
+        proxy_set_header        X-Real-IP $remote_addr;
+        proxy_set_header        X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header        X-Forwarded-Proto $scheme;
+        proxy_read_timeout      300s;
+    }
+
+    # SPA fallback: an unknown path is a client route, not a 404.
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

@@ -69,7 +69,9 @@ services:
     restart: unless-stopped
 
   qdrant:
-    image: qdrant/qdrant:v1.12.4
+    # Must stay in step with qdrant-client in pyproject.toml; see the note in
+    # docker-compose.yml.
+    image: qdrant/qdrant:v1.19.0
     container_name: onboard-agent-qdrant
     volumes:
       - qdrant_storage:/qdrant/storage

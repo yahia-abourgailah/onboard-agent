@@ -2,7 +2,7 @@ import json
 
 from langchain_core.tools import tool
 
-from config import MAPS_JSON_PATH, PUBLIC_API_BASE_URL
+from config import MAPS_JSON_PATH, get_settings
 
 # The tool returns JSON rather than prose so the API can hand the frontend a
 # renderable map. These constants and the parser below keep the producer and
@@ -60,7 +60,10 @@ def get_office_directions(destination: str) -> str:
         {
             "type": FLOOR_MAP_TYPE,
             "destination": key,
-            "url": f"{PUBLIC_API_BASE_URL}/floor-map?highlight={key}",
+            # Read per call, not at import: the value is deployment config,
+            # and binding it at import time meant it was captured before the
+            # environment was fully assembled.
+            "url": f"{get_settings().PUBLIC_API_BASE_URL}/floor-map?highlight={key}",
             "route": entry["route"],
         }
     )

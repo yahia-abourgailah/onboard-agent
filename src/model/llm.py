@@ -13,21 +13,31 @@ from langchain_core.runnables import Runnable
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
-from config import Settings
+from config import get_settings
 from tools import tools
 
 
 @lru_cache(maxsize=1)
 def get_llm() -> ChatOpenAI:
     """Base chat model, pointed at an OpenAI-compatible endpoint (vLLM in prod)."""
-    settings = Settings()
+    settings = get_settings()
     return ChatOpenAI(
-        model="gemma-4",
+        model=settings.LLM_MODEL,
         # ChatOpenAI expects a SecretStr; wrap only when a key is actually set so a
         # keyless local vLLM (which ignores auth) still works.
         api_key=SecretStr(settings.OPENAI_API_KEY) if settings.OPENAI_API_KEY else None,
         base_url=settings.OPENAI_BASE_URL or None,
         max_completion_tokens=4096,
+        # Without a timeout a wedged inference server holds the request — and the
+        # connection behind it — open forever; the client waits until it gives up.
+        timeout=settings.LLM_TIMEOUT_SECONDS,
+        max_retries=settings.LLM_MAX_RETRIES,
+        # Sends stream_options={"include_usage": true}. OpenAI-compatible
+        # servers omit token counts from streamed responses unless asked, so
+        # without this /chat/stream reports no usage at all and every streamed
+        # conversation looks free in the metrics. Verified supported by the
+        # vLLM endpoint this project targets.
+        stream_usage=True,
     )
 
 

@@ -1,9 +1,81 @@
-# Local development services.
-# Qdrant backs the onboarding knowledge base (see vectorstore/creation.py).
-# The app reads its address from QDRANT_URL (default http://localhost:6333).
+# Local development stack — the whole app, including the API itself.
+#
+#   docker compose up -d --build --wait
+#   open http://localhost:3100        <- the app
+#   curl http://localhost:8000/health <- the API directly
+#
+# Config comes from .env (copy .env.example). The service URLs below override
+# whatever .env says, because .env is written for running the app on the host:
+# there Postgres is localhost:5433, but inside this network it is postgres:5432.
+# Compose's `environment:` wins over `env_file:`, which is what makes both work
+# from one file.
+#
+# Postgres and Qdrant still publish ports so you can run the API on the host
+# instead (see README) or inspect the databases directly.
 services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: onboard-agent:latest
+    container_name: onboard-agent-api
+    env_file: .env
+    environment:
+      ENVIRONMENT: development
+      POSTGRES_URL: postgresql://postgres:postgres@postgres:5432/postgres
+      QDRANT_URL: http://qdrant:6333
+      # Must be the address the BROWSER can reach, since it is baked into the
+      # floor-map URLs the API hands back — not the container's own name.
+      PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL:-http://localhost:8000}
+      # Empty on purpose. The browser never calls the API cross-origin: nginx
+      # serves the SPA and proxies /api/ from the same origin, so there is no
+      # CORS to allow. `npm run dev` proxies the same way (vite.config.ts).
+      CORS_ALLOW_ORIGINS: "[]"
+    ports:
+      - "8000:8000"
+    healthcheck:
+      # Startup runs migrations, loads the embedding model and compiles the
+      # graph, so give it room before the first probe counts against it.
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 180s
+      retries: 3
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17
+    container_name: onboard-agent-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    ports:
+      # 5433 on the host: 5432 very often already belongs to another Postgres
+      # (a system install, or another project's compose stack), and the clash
+      # only shows up as a failed container start.
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      # The API's startup opens a connection pool that fails after a 30s
+      # timeout if Postgres is not accepting connections yet.
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
   qdrant:
-    image: qdrant/qdrant:latest # pin to a specific version before production
+    # Pinned to match qdrant-client in pyproject.toml. The client refuses to
+    # vouch for a server more than one minor apart and logs a warning on every
+    # startup; `:latest` here silently meant a 13-month-old cached image.
+    image: qdrant/qdrant:v1.19.0
     container_name: onboard-agent-qdrant
     ports:
       - "6333:6333" # REST / HTTP API
@@ -11,17 +83,27 @@ services:
     volumes:
       - qdrant_storage:/qdrant/storage
     restart: unless-stopped
-  postgres:
-    image: postgres:17
-    container_name: postgres
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: onboard-agent-frontend:latest
+    container_name: onboard-agent-frontend
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: postgres
+      # Injected into every proxied request by nginx, so the browser never sees
+      # it. API_TOKEN is a single shared credential — shipping it to the client
+      # would hand full API access to anyone who opens devtools.
+      API_TOKEN: ${API_TOKEN:?API_TOKEN must be set in .env}
+      API_UPSTREAM: http://api:8000
     ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # 3100, not the conventional 3000: that port very often already belongs to
+      # another project's dev server or container, and the clash surfaces only
+      # as a failed container start. Override with FRONTEND_PORT in .env.
+      - "${FRONTEND_PORT:-3100}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:

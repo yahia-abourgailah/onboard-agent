@@ -1,6 +1,10 @@
+import logging
+
 from langchain_core.tools import tool
 
 from database.postgres import run_query
+
+logger = logging.getLogger("onboard_agent.tools")
 
 
 @tool
@@ -30,24 +34,16 @@ def query_sql_db(sql_query: str) -> str:
         floor:                        TEXT ("B2", "B1", "Ground", "First", "Second", "Third", "Fourth", "Fifth", "Sixth" only)
         departments_and_facilities:   TEXT
 
-    Only SELECT statements are allowed. Always use SQLite syntax.
+    Only SELECT statements are allowed, and only one statement per call.
+    Always use PostgreSQL syntax. String comparisons are case-sensitive, so
+    prefer ILIKE over = when matching names.
     If the question cannot be answered from this schema, do not call this
     tool at all — answer honestly instead.
 
     Args:
-        sql_query: A complete, valid SQLite SELECT statement.
+        sql_query: A complete, valid PostgreSQL SELECT statement.
     """
-    normalized = sql_query.strip().lower()
-
-    if not normalized.startswith("select"):
-        return "Error: only SELECT statements are allowed. No query was run."
-
-    try:
-        result = run_query(sql_query)
-    except Exception as e:
-        return f"Error: the query failed ({e}). Try rephrasing the question or check with HR."
-
-    if not result:
-        return "No matching records were found for that query."
-
-    return result
+    # Validation, the read-only transaction and the row cap all live in
+    # database.postgres.run_query, so there is exactly one place enforcing what
+    # model-authored SQL may do.
+    return run_query(sql_query)

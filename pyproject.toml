@@ -25,7 +25,10 @@ dependencies = [
     "sqlmodel>=0.0.16",
     "alembic>=1.13",
     "python-dotenv>=1.0",
-    "qdrant-client>=1.9",
+    # Upper bound deliberate: the client warns when the server is more than one
+    # minor version away, so this moves in lockstep with the qdrant image tag
+    # pinned in both compose files.
+    "qdrant-client>=1.19,<1.20",
     "openpyxl>=3.1",
     "langgraph-checkpoint-postgres",
     "psycopg[binary,pool]",
@@ -38,6 +41,8 @@ dev = [
     "mypy>=1.10",
     "types-openpyxl",
     "pytest>=8.2",
+    "pytest-asyncio>=0.23",
+    "httpx>=0.27",
 ]
 
 [build-system]
@@ -83,3 +88,6 @@ files = ["src", "tests"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "-ra"
+# The graph and its endpoints are async, so tests are too. "auto" avoids
+# decorating every single async test.
+asyncio_mode = "auto"

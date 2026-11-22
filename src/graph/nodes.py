@@ -8,6 +8,7 @@ from langchain_core.messages import (
     SystemMessage,
 )
 
+from config import get_settings
 from graph.guardrails import check_prompt_injection
 from graph.state import AgentState
 from model.llm import get_llm_with_tools
@@ -35,7 +36,15 @@ def input_guard(state: AgentState) -> dict[str, object]:
     Do NOT re-scan full history here instead. The flagged text stays in the
     thread, so every later innocent turn re-matches it and is refused, and the
     conversation is bricked until the user starts a new one.
+
+    Stays synchronous on purpose: it is pure regex work with no I/O, so making
+    it async would add scheduling overhead and buy nothing.
     """
+    # INPUT_GUARDRAIL_ENABLED was declared in config but never consulted, so
+    # the guardrail could not actually be turned off for debugging.
+    if not get_settings().INPUT_GUARDRAIL_ENABLED:
+        return {"injection_flagged": False}
+
     latest = next(
         (m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)),
         None,
@@ -64,9 +73,16 @@ def input_guard(state: AgentState) -> dict[str, object]:
     }
 
 
-def call_llm(state: AgentState) -> dict[str, list[BaseMessage]]:
+async def call_llm(state: AgentState) -> dict[str, list[BaseMessage]]:
+    """Invoke the tool-bound model.
+
+    Async so the request's worker is released while the model is generating —
+    with a synchronous invoke, every in-flight chat pinned a thread for the
+    whole (multi-second) completion, and concurrency was capped by the size of
+    the anyio threadpool rather than by the inference server.
+    """
     messages = state["messages"]
     if not messages or messages[0].type != "system":
         messages = [SystemMessage(content=SYSTEM_PROMPT)] + messages
-    response = get_llm_with_tools().invoke(messages)
+    response = await get_llm_with_tools().ainvoke(messages)
     return {"messages": [response]}

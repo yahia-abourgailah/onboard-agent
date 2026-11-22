@@ -33,6 +33,8 @@ async def verify_token(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
 ) -> str:
     """Require `Authorization: Bearer <token>` on protected routes."""
+    # get_settings() is cached; this used to construct a fresh Settings on
+    # every authenticated request, re-reading and re-parsing .env from disk.
     settings = get_settings()
 
     if not settings.API_TOKEN:

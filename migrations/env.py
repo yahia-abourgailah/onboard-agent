@@ -1,3 +1,14 @@
+"""Alembic environment.
+
+The database URL comes from application config (POSTGRES_URL), not from
+alembic.ini. This file used to hardcode a local SQLite path, which meant the
+CLI and the running application migrated two different databases.
+
+`sqlalchemy.url` set programmatically on the Config still wins, so
+database.postgres.ensure_schema() can inject the URL it is already using.
+"""
+
+import sys
 from logging.config import fileConfig
 from pathlib import Path
 
@@ -5,44 +16,44 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 from sqlmodel import SQLModel
 
-# this is the Alembic Config object, which provides
-# access to the values within the .ini file in use.
+# migrations/env.py -> project root -> src, so `config` and `database.schema`
+# import the same way they do when the app runs.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+SRC_ROOT = PROJECT_ROOT / "src"
+if str(SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(SRC_ROOT))
+
+# Importing the models is what registers the tables on SQLModel.metadata.
+# Without it target_metadata is empty and `alembic revision --autogenerate`
+# emits a migration that drops every table.
+import database.schema  # noqa: E402,F401
+from config import get_settings  # noqa: E402
+
 config = context.config
-DB_PATH = str((Path().parent / "onboard_agent.sqlite").resolve())
-config.set_main_option("sqlalchemy.url", f"sqlite:///{DB_PATH}")
 
-# Interpret the config file for Python logging.
-# This line sets up loggers basically.
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+# alembic.ini ships an inert placeholder URL; anything that isn't a real URL
+# set by the caller is replaced with the configured application database.
+_configured_url = config.get_main_option("sqlalchemy.url", None)
+if not _configured_url or _configured_url.startswith("driver://"):
+    config.set_main_option("sqlalchemy.url", get_settings().sqlalchemy_url)
 
-# add your model's MetaData object here
-# for 'autogenerate' support
-# from myapp import mymodel
-# target_metadata = mymodel.Base.metadata
+# Alembic's documented hook for embedded use. When the app runs migrations
+# in-process at startup (database.postgres.ensure_schema), it has already
+# configured logging, and fileConfig() here would tear that down: it defaults
+# to disable_existing_loggers=True, and alembic.ini pins the root logger to
+# WARNING. The symptom is brutal to diagnose — the service starts, serves
+# traffic, and silently emits no request or error logs for the rest of its
+# life. disable_existing_loggers=False additionally protects the CLI path.
+if config.attributes.get("configure_logger", True) and config.config_file_name is not None:
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
+
 target_metadata = SQLModel.metadata
-
-# other values from the config, defined by the needs of env.py,
-# can be acquired:
-# my_important_option = config.get_main_option("my_important_option")
-# ... etc.
 
 
 def run_migrations_offline() -> None:
-    """Run migrations in 'offline' mode.
-
-    This configures the context with just a URL
-    and not an Engine, though an Engine is acceptable
-    here as well.  By skipping the Engine creation
-    we don't even need a DBAPI to be available.
-
-    Calls to context.execute() here emit the given string to the
-    script output.
-
-    """
-    url = config.get_main_option("sqlalchemy.url")
+    """Run migrations in 'offline' mode (emit SQL, no DBAPI needed)."""
     context.configure(
-        url=url,
+        url=config.get_main_option("sqlalchemy.url"),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -53,12 +64,7 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    """Run migrations in 'online' mode.
-
-    In this scenario we need to create an Engine
-    and associate a connection with the context.
-
-    """
+    """Run migrations in 'online' mode against a live connection."""
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",

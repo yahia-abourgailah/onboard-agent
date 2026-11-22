@@ -1,6 +1,10 @@
+import logging
+
 from langchain_core.tools import tool
 
 from vectorstore.retriever import search_knowledge_base
+
+logger = logging.getLogger("onboard_agent.tools")
 
 
 @tool
@@ -18,10 +22,14 @@ def query_vector_db(query: str) -> str:
 
     try:
         results = search_knowledge_base(query)
-    except Exception as e:
+    except Exception:
+        # Full detail to the logs, a generic line to the model: exception text
+        # from the vector client carries hostnames, ports and collection names,
+        # and whatever the tool returns lands in the prompt and can be
+        # reflected back to the user.
+        logger.exception("knowledge base search failed")
         return (
-            f"Error: the knowledge base search failed ({e}). "
-            "Try rephrasing the question or check with HR."
+            "Error: the knowledge base search failed. Try rephrasing the question or check with HR."
         )
 
     if not results:

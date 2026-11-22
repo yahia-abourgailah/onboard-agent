@@ -114,8 +114,12 @@ data: {"type":"done","session_id":"7f3a…","thread_id":"9c21…"}
 |---|---|---|
 | `token` | `content` | Append to the message being rendered |
 | `floor_map` | `destination`, `url`, `route` | Render the map image — see [Floor map](#floor-map) |
+| `usage` | `input_tokens`, `output_tokens`, `total_tokens` | Token cost of the turn. Optional to display; ignore it if you don't. |
 | `done` | `session_id`, `thread_id` | Stream finished normally |
 | `error` | `detail` | Generation failed; stop and show an error |
+
+Treat the event list as open: handle the types you care about and ignore
+unknown ones rather than erroring, so a new event type is not a breaking change.
 
 A `floor_map` event appears only when the agent gave directions, at most once
 per reply, and always **before** the tokens describing the route. An `error`
